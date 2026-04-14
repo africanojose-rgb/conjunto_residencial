@@ -2,6 +2,9 @@
 """
 Módulo de base de datos para el Sistema de Gestión Residencial.
 Maneja la conexión SQLite, creación de tablas y operaciones CRUD.
+
+NOTA: Este archivo mantiene compatibilidad hacia atrás.
+Para código nuevo, usar: from database import DatabaseConnection, UnitRepository, etc.
 """
 
 import sqlite3
@@ -10,15 +13,29 @@ from config import DB_PATH
 
 
 class Database:
-    """Clase para manejar operaciones de base de datos SQLite."""
+    """Clase para manejar operaciones de base de datos SQLite.
+    
+    DEPRECADO: Usar los repositorios del módulo 'database' directamente.
+    Esta clase se mantiene solo para compatibilidad con código existente.
+    """
+    
+    _instance = None
+    
+    def __new__(cls, *args, **kwargs):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+            cls._instance._initialized = False
+        return cls._instance
     
     def __init__(self, db_path=None):
-        """Inicializa la conexión a la base de datos."""
+        if self._initialized:
+            return
         self.db_path = db_path or DB_PATH
         self.conn = None
         self.cursor = None
         self.conectar()
         self.crear_tablas()
+        self._initialized = True
     
     def conectar(self):
         """Establece conexión con la base de datos SQLite."""
@@ -34,11 +51,12 @@ class Database:
         """Cierra la conexión con la base de datos."""
         if self.conn:
             self.conn.close()
+            Database._instance = None
+            self._initialized = False
     
     def crear_tablas(self):
         """Crea todas las tablas necesarias si no existen."""
         try:
-            # Tabla de unidades (torres y apartamentos)
             self.cursor.execute('''
                 CREATE TABLE IF NOT EXISTS unidades (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,7 +70,6 @@ class Database:
                 )
             ''')
             
-            # Tabla de propietarios
             self.cursor.execute('''
                 CREATE TABLE IF NOT EXISTS propietarios (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,7 +83,6 @@ class Database:
                 )
             ''')
             
-            # Tabla de residentes
             self.cursor.execute('''
                 CREATE TABLE IF NOT EXISTS residentes (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,7 +96,6 @@ class Database:
                 )
             ''')
             
-            # Tabla de contratistas (actualizada con fechas de trabajo y unidad)
             self.cursor.execute('''
                 CREATE TABLE IF NOT EXISTS contratistas (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,10 +115,8 @@ class Database:
                 )
             ''')
             
-            # Migración: agregar campos faltantes si la tabla ya existe
             self.migrar_contratistas()
             
-            # Tabla de parqueaderos
             self.cursor.execute('''
                 CREATE TABLE IF NOT EXISTS parqueaderos (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -249,8 +262,7 @@ class Database:
     def verificar_uso(self, tabla, id):
         """Verifica si un ID está siendo usado en otras tablas."""
         relaciones = {
-            'unidades': ['propietarios', 'residentes', 'parqueaderos'],
-            'propietarios': ['residentes'],
+            'unidades': ['propietarios', 'residentes', 'parqueaderos', 'contratistas'],
         }
         
         if tabla not in relaciones:
@@ -259,8 +271,7 @@ class Database:
         usadas_en = []
         for tabla_rel in relaciones[tabla]:
             try:
-                columna = f'{tabla[:-1]}_id'
-                self.cursor.execute(f"SELECT COUNT(*) FROM {tabla_rel} WHERE {columna} = ?", (id,))
+                self.cursor.execute(f"SELECT COUNT(*) FROM {tabla_rel} WHERE unidad_id = ?", (id,))
                 if self.cursor.fetchone()[0] > 0:
                     usadas_en.append(tabla_rel)
             except sqlite3.Error:

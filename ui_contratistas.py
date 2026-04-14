@@ -1,506 +1,254 @@
 # -*- coding: utf-8 -*-
 """
-Módulo de gestión de contratistas (CRUD) para el Sistema de Gestión Residencial.
-Permite crear, leer, actualizar y eliminar registros de contratistas.
-Incluye gestión de fechas de trabajo y advertencias de vencimiento.
+Gestión de Contratistas - Refactorizado con Controller.
+Incluye sistema de alertas de vencimiento.
 """
 
 import customtkinter as ctk
 from tkinter import ttk, messagebox
-from datetime import datetime, timedelta
+from datetime import datetime
+from controllers import ContratistaController, UnidadController
 from config import COLORES, FUENTES, DIMENSIONES
-from models import ModeloContratista
 
 
 class VentanaContratistas(ctk.CTkToplevel):
-    """Ventana para gestionar contratistas."""
-    
-    def __init__(self, parent, db):
+    def __init__(self, parent):
         super().__init__(parent)
-        self.db = db
+        self.controller = ContratistaController()
+        self.unidad_controller = UnidadController()
+        self.entity_name = "contratista"
         self.title("🔧 Gestión de Contratistas")
         self.geometry(f"{DIMENSIONES['ventana_secundaria']['ancho']}x{DIMENSIONES['ventana_secundaria']['alto']}")
         self.configure(fg_color=COLORES['fondo_principal'])
         self.resizable(True, True)
         
-        self.registro_seleccionado = None
-        self.actualizando = False
-        self.termino_busqueda = ""
-        self.unidades_cache = []
+        self.selected_id = None
+        self.updating = False
+        self.search_term = ""
         
-        self.configurar_ui()
-        self.cargar_unidades()
-        self.cargar_contratistas()
-        self.verificar_vencimientos()
-        self.centrar_ventana()
+        self._setup_ui()
+        self._load_data()
+        self._check_expiring()
+        self._center_window()
+        self.grab_set()
     
-    def centrar_ventana(self):
-        """Centra la ventana en la pantalla."""
+    def _center_window(self):
         self.update_idletasks()
-        ancho_pantalla = self.winfo_screenwidth()
-        alto_pantalla = self.winfo_screenheight()
-        ancho_ventana = self.winfo_width()
-        alto_ventana = self.winfo_height()
-        x = (ancho_pantalla - ancho_ventana) // 2
-        y = (ancho_pantalla - ancho_ventana) // 2
-        self.geometry(f"+{x}+{y}")
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        ww = self.winfo_width()
+        wh = self.winfo_height()
+        self.geometry(f"+{(sw-ww)//2}+{(sh-wh)//2}")
     
-    def configurar_ui(self):
-        """Configura la interfaz de usuario."""
-        self.crear_barra_busqueda()
-        self.crear_formulario()
-        self.crear_tabla()
-        self.crear_botones_accion()
+    def _setup_ui(self):
+        self._create_search_bar()
+        self._create_form()
+        self._create_table()
+        self._create_buttons()
     
-    def crear_barra_busqueda(self):
-        """Crea la barra de búsqueda."""
-        busqueda_frame = ctk.CTkFrame(
-            self,
-            fg_color=COLORES['fondo_secundario'],
-            corner_radius=10
-        )
-        busqueda_frame.pack(fill="x", padx=20, pady=(20, 10))
+    def _create_search_bar(self):
+        frame = ctk.CTkFrame(self, fg_color=COLORES['fondo_secundario'], corner_radius=10)
+        frame.pack(fill="x", padx=20, pady=(20, 10))
         
-        container = ctk.CTkFrame(busqueda_frame, fg_color="transparent")
+        container = ctk.CTkFrame(frame, fg_color="transparent")
         container.pack(fill="x", padx=15, pady=10)
         
-        lbl_buscar = ctk.CTkLabel(
-            container,
-            text="🔍",
-            font=('Segoe UI Emoji', 18)
-        )
-        lbl_buscar.pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(container, text="🔍", font=('Segoe UI Emoji', 18)).pack(side="left", padx=(0, 10))
         
-        self.entry_busqueda = ctk.CTkEntry(
-            container,
-            placeholder_text="Buscar por nombre o empresa...",
-            width=300,
-            height=35,
-            corner_radius=8,
-            font=FUENTES['cuerpo']
-        )
-        self.entry_busqueda.pack(side="left", padx=(0, 10))
-        self.entry_busqueda.bind('<Return>', lambda e: self.buscar_contratistas())
+        self.search_entry = ctk.CTkEntry(container, placeholder_text="Buscar por nombre o empresa...",
+                                          width=300, height=35, corner_radius=8, font=FUENTES['cuerpo'])
+        self.search_entry.pack(side="left", padx=(0, 10))
+        self.search_entry.bind('<Return>', lambda e: self._on_search())
         
-        btn_buscar = ctk.CTkButton(
-            container,
-            text="Buscar",
-            command=self.buscar_contratistas,
-            fg_color=COLORES['acento'],
-            hover_color=COLORES['acento_hover'],
-            width=90,
-            height=35,
-            corner_radius=8,
-            font=FUENTES['boton']
-        )
-        btn_buscar.pack(side="left", padx=3)
+        ctk.CTkButton(container, text="Buscar", command=self._on_search,
+                      fg_color=COLORES['acento'], hover_color=COLORES['acento_hover'],
+                      width=90, height=35, font=FUENTES['boton']).pack(side="left", padx=3)
         
-        btn_limpiar = ctk.CTkButton(
-            container,
-            text="Limpiar",
-            command=self.limpiar_busqueda,
-            fg_color=COLORES['fondo_widget'],
-            hover_color=COLORES['fondo_hover'],
-            width=90,
-            height=35,
-            corner_radius=8,
-            font=FUENTES['boton']
-        )
-        btn_limpiar.pack(side="left", padx=3)
+        ctk.CTkButton(container, text="Limpiar", command=self._on_clear_search,
+                      fg_color=COLORES['fondo_widget'], hover_color=COLORES['fondo_hover'],
+                      width=90, height=35, font=FUENTES['boton']).pack(side="left", padx=3)
         
-        btn_alertas = ctk.CTkButton(
-            container,
-            text="⚠️ Alertas",
-            command=self.mostrar_alertas,
-            fg_color=COLORES['advertencia'],
-            hover_color='#e6ac00',
-            width=90,
-            height=35,
-            corner_radius=8,
-            font=FUENTES['boton']
-        )
-        btn_alertas.pack(side="left", padx=3)
+        ctk.CTkButton(container, text="⚠️ Alertas", command=self._show_alerts,
+                      fg_color=COLORES['advertencia'], hover_color='#e6ac00',
+                      width=90, height=35, font=FUENTES['boton']).pack(side="left", padx=3)
         
-        self.lbl_resultados = ctk.CTkLabel(
-            container,
-            text="",
-            font=FUENTES['pequeno'],
-            text_color=COLORES['texto_secundario']
-        )
-        self.lbl_resultados.pack(side="right", padx=10)
+        self.search_label = ctk.CTkLabel(container, text="", font=FUENTES['pequeno'], text_color=COLORES['texto_secundario'])
+        self.search_label.pack(side="right", padx=10)
     
-    def crear_formulario(self):
-        """Crea el formulario de entrada de datos."""
-        form_frame = ctk.CTkFrame(
-            self,
-            fg_color=COLORES['fondo_secundario'],
-            corner_radius=10
-        )
+    def _create_form(self):
+        form_frame = ctk.CTkFrame(self, fg_color=COLORES['fondo_secundario'], corner_radius=10)
         form_frame.pack(fill="x", padx=20, pady=(10, 5))
         
-        titulo_form = ctk.CTkLabel(
-            form_frame,
-            text="📝 Datos del Contratista",
-            font=FUENTES['encabezado'],
-            text_color=COLORES['acento']
-        )
-        titulo_form.pack(anchor="w", padx=15, pady=(10, 3))
+        ctk.CTkLabel(form_frame, text="📝 Datos del Contratista",
+                     font=FUENTES['encabezado'], text_color=COLORES['acento']).pack(anchor="w", padx=15, pady=(10, 3))
         
-        campos_frame = ctk.CTkFrame(form_frame, fg_color="transparent")
-        campos_frame.pack(fill="x", padx=15, pady=5)
+        campos = ctk.CTkFrame(form_frame, fg_color="transparent")
+        campos.pack(fill="x", padx=15, pady=5)
         
-        self.entry_nombre = ctk.CTkEntry(
-            campos_frame,
-            placeholder_text="Nombre completo",
-            width=160,
-            height=32,
-            corner_radius=6
-        )
+        self.entry_nombre = ctk.CTkEntry(campos, placeholder_text="Nombre completo", width=160, height=32, corner_radius=6)
         self.entry_nombre.grid(row=0, column=0, padx=2, pady=2)
         
-        self.entry_cedula = ctk.CTkEntry(
-            campos_frame,
-            placeholder_text="Cédula",
-            width=110,
-            height=32,
-            corner_radius=6
-        )
+        self.entry_cedula = ctk.CTkEntry(campos, placeholder_text="Cédula", width=110, height=32, corner_radius=6)
         self.entry_cedula.grid(row=0, column=1, padx=2, pady=2)
         
-        self.entry_empresa = ctk.CTkEntry(
-            campos_frame,
-            placeholder_text="Empresa",
-            width=130,
-            height=32,
-            corner_radius=6
-        )
+        self.entry_empresa = ctk.CTkEntry(campos, placeholder_text="Empresa", width=130, height=32, corner_radius=6)
         self.entry_empresa.grid(row=0, column=2, padx=2, pady=2)
         
-        self.entry_telefono = ctk.CTkEntry(
-            campos_frame,
-            placeholder_text="Teléfono",
-            width=100,
-            height=32,
-            corner_radius=6
-        )
+        self.entry_telefono = ctk.CTkEntry(campos, placeholder_text="Teléfono", width=100, height=32, corner_radius=6)
         self.entry_telefono.grid(row=0, column=3, padx=2, pady=2)
         
-        self.combo_especialidad = ctk.CTkComboBox(
-            campos_frame,
-            values=[
-                "plomería", "electricidad", "pintura", "albañilería",
-                "jardinería", "limpieza", "seguridad", "mantenimiento general",
-                "aire acondicionado", "ascensores", "cerrajería", "otro"
-            ],
-            width=150,
-            height=32,
-            corner_radius=6
-        )
+        self.combo_especialidad = ctk.CTkComboBox(campos,
+            values=["plomería", "electricidad", "pintura", "albañilería", "jardinería", "limpieza",
+                    "seguridad", "mantenimiento general", "aire acondicionado", "ascensores", "cerrajería", "otro"],
+            width=150, height=32, corner_radius=6)
         self.combo_especialidad.grid(row=1, column=0, padx=2, pady=2)
         self.combo_especialidad.set("mantenimiento general")
         
-        self.combo_unidad = ctk.CTkComboBox(
-            campos_frame,
-            values=["-- Sin asignar --"],
-            width=130,
-            height=32,
-            corner_radius=6
-        )
+        self.combo_unidad = ctk.CTkComboBox(campos, values=["-- Sin asignar --"], width=130, height=32, corner_radius=6)
         self.combo_unidad.grid(row=1, column=1, padx=2, pady=2)
         self.combo_unidad.set("-- Sin asignar --")
         
-        self.entry_fecha_inicio = ctk.CTkEntry(
-            campos_frame,
-            placeholder_text="Inicio (AAAA-MM-DD)",
-            width=120,
-            height=32,
-            corner_radius=6
-        )
+        self.entry_fecha_inicio = ctk.CTkEntry(campos, placeholder_text="Inicio (AAAA-MM-DD)", width=120, height=32, corner_radius=6)
         self.entry_fecha_inicio.grid(row=1, column=2, padx=2, pady=2)
         
-        self.entry_fecha_fin = ctk.CTkEntry(
-            campos_frame,
-            placeholder_text="Culminación (AAAA-MM-DD)",
-            width=140,
-            height=32,
-            corner_radius=6
-        )
+        self.entry_fecha_fin = ctk.CTkEntry(campos, placeholder_text="Culminación (AAAA-MM-DD)", width=140, height=32, corner_radius=6)
         self.entry_fecha_fin.grid(row=1, column=3, padx=2, pady=2)
         
-        self.text_observaciones = ctk.CTkEntry(
-            campos_frame,
-            placeholder_text="Observaciones...",
-            width=300,
-            height=32,
-            corner_radius=6
-        )
-        self.text_observaciones.grid(row=2, column=0, columnspan=4, padx=2, pady=2, sticky="ew")
+        self.entry_observaciones = ctk.CTkEntry(campos, placeholder_text="Observaciones...", width=300, height=32, corner_radius=6)
+        self.entry_observaciones.grid(row=2, column=0, columnspan=4, padx=2, pady=2, sticky="ew")
     
-    def crear_tabla(self):
-        """Crea la tabla para mostrar los contratistas."""
-        tabla_frame = ctk.CTkFrame(
-            self,
-            fg_color=COLORES['fondo_secundario'],
-            corner_radius=10
-        )
+    def _create_table(self):
+        tabla_frame = ctk.CTkFrame(self, fg_color=COLORES['fondo_secundario'], corner_radius=10)
         tabla_frame.pack(fill="both", expand=True, padx=20, pady=10)
         
-        titulo_tabla = ctk.CTkLabel(
-            tabla_frame,
-            text="📋 Contratistas Registrados",
-            font=FUENTES['encabezado'],
-            text_color=COLORES['acento']
-        )
-        titulo_tabla.pack(anchor="w", padx=15, pady=(10, 3))
+        ctk.CTkLabel(tabla_frame, text="📋 Contratistas Registrados",
+                     font=FUENTES['encabezado'], text_color=COLORES['acento']).pack(anchor="w", padx=15, pady=(10, 3))
         
-        contenedor_tabla = ctk.CTkFrame(tabla_frame, fg_color="transparent")
-        contenedor_tabla.pack(fill="both", expand=True, padx=15, pady=(0, 10))
+        container = ctk.CTkFrame(tabla_frame, fg_color="transparent")
+        container.pack(fill="both", expand=True, padx=15, pady=(0, 10))
         
-        scroll_y = ctk.CTkScrollableFrame(
-            contenedor_tabla,
-            orientation="vertical",
-            fg_color="transparent",
-            height=150
-        )
-        scroll_y.pack(fill="both", expand=True)
+        scroll = ctk.CTkScrollableFrame(container, orientation="vertical", fg_color="transparent", height=150)
+        scroll.pack(fill="both", expand=True)
         
-        estilo = ttk.Style()
-        estilo.theme_use('clam')
-        estilo.configure("Treeview", background=COLORES['tabla_fila'], foreground=COLORES['texto_principal'], fieldbackground=COLORES['tabla_fila'], rowheight=28)
-        estilo.configure("Treeview.Heading", background=COLORES['tabla_encabezado'], foreground=COLORES['texto_principal'], font=FUENTES['encabezado'], rowheight=32)
-        estilo.map("Treeview", background=[('selected', COLORES['tabla_seleccion'])])
+        style = ttk.Style()
+        style.theme_use('clam')
+        style.configure("Treeview", background=COLORES['tabla_fila'], foreground=COLORES['texto_principal'],
+                        fieldbackground=COLORES['tabla_fila'], rowheight=28, font=FUENTES['cuerpo'])
+        style.configure("Treeview.Heading", background=COLORES['tabla_encabezado'], foreground=COLORES['texto_principal'],
+                        font=FUENTES['encabezado'], rowheight=32)
+        style.map("Treeview", background=[('selected', COLORES['tabla_seleccion'])])
         
-        columnas = ('id', 'nombre', 'especialidad', 'unidad', 'inicio', 'fin', 'estado', 'dias')
-        self.tabla = ttk.Treeview(scroll_y, columns=columnas, show='headings', height=4)
+        cols = [('id', 'ID', 40), ('nombre', 'Nombre', 150), ('especialidad', 'Especialidad', 110),
+                ('unidad', 'Unidad', 80), ('inicio', 'Inicio', 85), ('fin', 'Culminación', 85),
+                ('estado', 'Estado', 80), ('dias', 'Días', 70)]
         
-        self.tabla.heading('id', text='ID')
-        self.tabla.heading('nombre', text='Nombre')
-        self.tabla.heading('especialidad', text='Especialidad')
-        self.tabla.heading('unidad', text='Unidad')
-        self.tabla.heading('inicio', text='Inicio')
-        self.tabla.heading('fin', text='Culminación')
-        self.tabla.heading('estado', text='Estado')
-        self.tabla.heading('dias', text='Días Rest.')
+        self.table = ttk.Treeview(scroll, columns=[c[0] for c in cols], show='headings', height=4)
+        for col_id, col_name, width in cols:
+            self.table.heading(col_id, text=col_name)
+            self.table.column(col_id, width=width, anchor='center' if col_id != 'nombre' else 'w')
         
-        self.tabla.column('id', width=40, anchor='center')
-        self.tabla.column('nombre', width=150)
-        self.tabla.column('especialidad', width=110)
-        self.tabla.column('unidad', width=80, anchor='center')
-        self.tabla.column('inicio', width=85, anchor='center')
-        self.tabla.column('fin', width=85, anchor='center')
-        self.tabla.column('estado', width=80, anchor='center')
-        self.tabla.column('dias', width=70, anchor='center')
-        
-        self.tabla.pack(fill="both", expand=True)
-        self.tabla.bind('<<TreeviewSelect>>', self.al_seleccionar)
-        self.tabla.bind('<Double-1>', self.al_doble_clic)
+        self.table.pack(fill="both", expand=True)
+        self.table.bind('<<TreeviewSelect>>', lambda e: self._on_select())
+        self.table.bind('<Double-1>', lambda e: self._on_select())
     
-    def crear_botones_accion(self):
-        """Crea los botones de acción."""
-        botones_frame = ctk.CTkFrame(self, fg_color="transparent")
-        botones_frame.pack(fill="x", padx=20, pady=10)
+    def _create_buttons(self):
+        btns = ctk.CTkFrame(self, fg_color="transparent")
+        btns.pack(fill="x", padx=20, pady=10)
         
-        btn_nuevo = ctk.CTkButton(
-            botones_frame, text="🆕 Nuevo",
-            command=self.limpiar_formulario,
-            fg_color=COLORES['exito'], hover_color='#00b894',
-            corner_radius=8, width=120, height=40
-        )
-        btn_nuevo.pack(side="left", padx=3)
+        for text, cmd, fg, hover in [
+            ("🆕 Nuevo", self._on_clear, COLORES['exito'], '#00b894'),
+            ("💾 Guardar", self._on_save, COLORES['acento'], COLORES['acento_hover']),
+            ("🔄 Renovar", self._on_renew, '#6c5ce7', '#5b4cc4'),
+            ("🗑️ Eliminar", self._on_delete, COLORES['error'], '#ff6b6b'),
+        ]:
+            ctk.CTkButton(btns, text=text, command=cmd, fg_color=fg, hover_color=hover,
+                          corner_radius=8, width=120, height=40, font=FUENTES['boton']).pack(side="left", padx=3)
         
-        btn_guardar = ctk.CTkButton(
-            botones_frame, text="💾 Guardar",
-            command=self.guardar_contratista,
-            fg_color=COLORES['acento'], hover_color=COLORES['acento_hover'],
-            corner_radius=8, width=120, height=40
-        )
-        btn_guardar.pack(side="left", padx=3)
-        
-        btn_renovar = ctk.CTkButton(
-            botones_frame, text="🔄 Renovar",
-            command=self.renovar_contrato,
-            fg_color='#6c5ce7', hover_color='#5b4cc4',
-            corner_radius=8, width=120, height=40
-        )
-        btn_renovar.pack(side="left", padx=3)
-        
-        btn_eliminar = ctk.CTkButton(
-            botones_frame, text="🗑️ Eliminar",
-            command=self.eliminar_contratista,
-            fg_color=COLORES['error'], hover_color='#ff6b6b',
-            corner_radius=8, width=120, height=40
-        )
-        btn_eliminar.pack(side="left", padx=3)
-        
-        btn_cerrar = ctk.CTkButton(
-            botones_frame, text="✖ Cerrar",
-            command=self.destroy,
-            fg_color=COLORES['fondo_widget'], hover_color=COLORES['fondo_hover'],
-            corner_radius=8, width=100, height=40
-        )
-        btn_cerrar.pack(side="right", padx=3)
+        ctk.CTkButton(btns, text="✖ Cerrar", command=self.destroy, fg_color=COLORES['fondo_widget'],
+                      hover_color=COLORES['fondo_hover'], corner_radius=8, width=100, height=40,
+                      font=FUENTES['boton']).pack(side="right", padx=3)
     
-    def cargar_unidades(self):
-        """Carga las unidades en el combobox."""
-        self.unidades_cache = self.db.obtener_unidades_lista()
-        valores = ["-- Sin asignar --"] + self.unidades_cache
-        self.combo_unidad.configure(values=valores)
-    
-    def verificar_vencimientos(self):
-        """Verifica contratos próximos a vencer y muestra advertencia."""
-        contratistas = self.db.obtener_todos('contratistas', 'fecha_fin')
-        hoy = datetime.now().date()
-        proximos = []
-        
-        for con in contratistas:
-            if con['fecha_fin'] and con['estado_contrato'] == 'activo':
-                try:
-                    fecha_fin = datetime.strptime(con['fecha_fin'], '%Y-%m-%d').date()
-                    dias_restantes = (fecha_fin - hoy).days
-                    
-                    if 0 <= dias_restantes <= 2:
-                        proximos.append({
-                            'nombre': con['nombre'],
-                            'fecha_fin': con['fecha_fin'],
-                            'dias': dias_restantes,
-                            'id': con['id']
-                        })
-                except:
-                    pass
-        
-        if proximos:
-            mensaje = "⚠️ CONTRATOS POR VENCER:\n\n"
-            for p in proximos:
-                if p['dias'] == 0:
-                    msj_dias = "VENCE HOY"
-                elif p['dias'] == 1:
-                    msj_dias = "Vence mañana"
+    def _check_expiring(self):
+        alertas = self.controller.get_expiring_contracts(days=3)
+        if alertas:
+            msg = "⚠️ CONTRATOS POR VENCER:\n\n"
+            for a in alertas:
+                dias = a.get('dias_restantes', 0)
+                if dias == 0:
+                    msg += f"• {a['nombre']}: VENCE HOY\n"
+                elif dias == 1:
+                    msg += f"• {a['nombre']}: Vence mañana\n"
                 else:
-                    msj_dias = f"{p['dias']} días restantes"
-                mensaje += f"• {p['nombre']}: {msj_dias}\n"
-            mensaje += "\n¿Desea renovar alguno?"
-            
-            respuesta = messagebox.askyesno("⚠️ Alerta de Vencimiento", mensaje)
-            if respuesta:
-                self.mostrar_alertas()
+                    msg += f"• {a['nombre']}: {dias} días restantes\n"
+            msg += "\n¿Desea ver las alertas?"
+            if messagebox.askyesno("⚠️ Alerta de Vencimiento", msg):
+                self._show_alerts()
     
-    def mostrar_alertas(self):
-        """Muestra ventana con todos los contratos próximos a vencer."""
-        contratistas = self.db.obtener_todos('contratistas', 'fecha_fin')
-        hoy = datetime.now().date()
+    def _show_alerts(self):
+        alertas_win = ctk.CTkToplevel(self)
+        alertas_win.title("⚠️ Alertas de Vencimiento")
+        alertas_win.geometry("500x400")
+        alertas_win.configure(fg_color=COLORES['fondo_principal'])
+        alertas_win.transient(self)
+        alertas_win.grab_set()
         
-        alert_window = ctk.CTkToplevel(self)
-        alert_window.title("⚠️ Alertas de Vencimiento")
-        alert_window.geometry("500x400")
-        alert_window.configure(fg_color=COLORES['fondo_principal'])
-        alert_window.transient(self)
-        alert_window.grab_set()
+        ctk.CTkLabel(alertas_win, text="⚠️ CONTRATOS POR VENCER",
+                      font=FUENTES['encabezado'], text_color=COLORES['advertencia']).pack(pady=15)
         
-        titulo = ctk.CTkLabel(
-            alert_window,
-            text="⚠️ CONTRATOS POR VENCER",
-            font=FUENTES['encabezado'],
-            text_color=COLORES['advertencia']
-        )
-        titulo.pack(pady=15)
+        scroll = ctk.CTkScrollableFrame(alertas_win, fg_color="transparent", height=300)
+        scroll.pack(fill="both", expand=True, padx=20, pady=10)
         
-        scroll_frame = ctk.CTkScrollableFrame(alert_window, fg_color="transparent", height=300)
-        scroll_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        contratistas = self.controller.get_expiring_contracts(days=7)
         
-        proximos = []
-        for con in contratistas:
-            if con['fecha_fin'] and con['estado_contrato'] == 'activo':
-                try:
-                    fecha_fin = datetime.strptime(con['fecha_fin'], '%Y-%m-%d').date()
-                    dias_restantes = (fecha_fin - hoy).days
-                    
-                    if dias_restantes <= 7:
-                        unidad_info = ""
-                        if con['unidad_id']:
-                            unidad = self.db.obtener_unidad_info(con['unidad_id'])
-                            if unidad:
-                                unidad_info = f"{unidad['torre']}-{unidad['apartamento']}"
-                        
-                        proximos.append({
-                            'id': con['id'],
-                            'nombre': con['nombre'],
-                            'especialidad': con['especialidad'] or '',
-                            'unidad': unidad_info or 'N/A',
-                            'fecha_fin': con['fecha_fin'],
-                            'dias': dias_restantes
-                        })
-                except:
-                    pass
-        
-        if not proximos:
-            sin_alertas = ctk.CTkLabel(
-                scroll_frame,
-                text="✅ No hay contratos por vencer en los próximos 7 días",
-                font=FUENTES['cuerpo'],
-                text_color=COLORES['exito']
-            )
-            sin_alertas.pack(pady=20)
+        if not contratistas:
+            ctk.CTkLabel(scroll, text="✅ No hay contratos por vencer en los próximos 7 días",
+                         font=FUENTES['cuerpo'], text_color=COLORES['exito']).pack(pady=20)
         else:
-            for p in sorted(proximos, key=lambda x: x['dias']):
-                if p['dias'] <= 2:
-                    color_estado = COLORES['error']
-                    msj_estado = "🔴 URGENTE"
-                elif p['dias'] <= 5:
-                    color_estado = COLORES['advertencia']
-                    msj_estado = "🟡 PRÓXIMO"
-                else:
-                    color_estado = COLORES['texto_secundario']
-                    msj_estado = "🟢 OK"
+            for c in sorted(contratistas, key=lambda x: x.get('dias_restantes', 999)):
+                dias = c.get('dias_restantes', 0)
                 
-                if p['dias'] < 0:
-                    dias_txt = f"Venció hace {abs(p['dias'])} día(s)"
-                elif p['dias'] == 0:
+                if dias <= 2:
+                    color = COLORES['error']
+                    estado = "🔴 URGENTE"
+                elif dias <= 5:
+                    color = COLORES['advertencia']
+                    estado = "🟡 PRÓXIMO"
+                else:
+                    color = COLORES['texto_secundario']
+                    estado = "🟢 OK"
+                
+                if dias < 0:
+                    dias_txt = f"Venció hace {abs(dias)} día(s)"
+                elif dias == 0:
                     dias_txt = "VENCE HOY"
-                elif p['dias'] == 1:
+                elif dias == 1:
                     dias_txt = "Vence mañana"
                 else:
-                    dias_txt = f"{p['dias']} días restantes"
+                    dias_txt = f"{dias} días restantes"
                 
-                card = ctk.CTkFrame(scroll_frame, fg_color=COLORES['fondo_widget'], corner_radius=8)
+                card = ctk.CTkFrame(scroll, fg_color=COLORES['fondo_widget'], corner_radius=8)
                 card.pack(fill="x", pady=5, padx=5)
                 
-                info = ctk.CTkLabel(
-                    card,
-                    text=f"{p['nombre']} ({p['especialidad']})\nUnidad: {p['unidad']} | Fin: {p['fecha_fin']}\n{dias_txt}",
-                    font=FUENTES['cuerpo'],
-                    text_color=COLORES['texto_principal'],
-                    justify="left"
-                )
-                info.pack(anchor="w", padx=10, pady=8)
+                unidad = c.get('unidad_nombre', '') or c.get('torre', '')
+                if c.get('apartamento'):
+                    unidad = f"{unidad}-{c.get('apartamento', '')}"
                 
-                estado_lbl = ctk.CTkLabel(
-                    card,
-                    text=msj_estado,
-                    font=FUENTES['boton'],
-                    text_color=color_estado
-                )
-                estado_lbl.pack(side="right", padx=10)
+                ctk.CTkLabel(card,
+                    text=f"{c.get('nombre', '')} ({c.get('especialidad', '')}\n"
+                         f"Unidad: {unidad or 'N/A'} | Fin: {c.get('fecha_fin', '')}\n{dias_txt}",
+                    font=FUENTES['cuerpo'], text_color=COLORES['texto_principal'], justify="left").pack(anchor="w", padx=10, pady=8)
+                
+                ctk.CTkLabel(card, text=estado, font=FUENTES['boton'], text_color=color).pack(side="right", padx=10)
         
-        btn_cerrar = ctk.CTkButton(
-            alert_window,
-            text="Cerrar",
-            command=alert_window.destroy,
-            fg_color=COLORES['fondo_widget'],
-            width=100,
-            height=35
-        )
-        btn_cerrar.pack(pady=15)
+        ctk.CTkButton(alertas_win, text="Cerrar", command=alertas_win.destroy,
+                      fg_color=COLORES['fondo_widget'], width=100, height=35).pack(pady=15)
     
-    def renovar_contrato(self):
-        """Permite renovar la fecha de un contrato seleccionado."""
-        if not self.registro_seleccionado:
-            messagebox.showwarning("Sin selección", "Seleccione un contratista de la tabla")
+    def _on_renew(self):
+        if not self.selected_id:
+            messagebox.showwarning("Sin selección", "Seleccione un contratista")
             return
         
-        dialog = ctk.CTkInputDialog(
-            text="Ingrese nueva fecha de culminación (AAAA-MM-DD):",
-            title="Renovar Contrato"
-        )
+        dialog = ctk.CTkInputDialog(text="Nueva fecha de culminación (AAAA-MM-DD):", title="Renovar Contrato")
         nueva_fecha = dialog.get_input()
         
         if nueva_fecha:
@@ -508,209 +256,80 @@ class VentanaContratistas(ctk.CTkToplevel):
                 datetime.strptime(nueva_fecha, '%Y-%m-%d')
                 self.entry_fecha_fin.delete(0, 'end')
                 self.entry_fecha_fin.insert(0, nueva_fecha)
-                self.guardar_contratista()
+                self._on_save()
                 messagebox.showinfo("Éxito", "Contrato renovado correctamente")
             except ValueError:
-                messagebox.showerror("Error", "Formato de fecha inválido. Use AAAA-MM-DD")
+                messagebox.showerror("Error", "Formato inválido. Use AAAA-MM-DD")
     
-    def buscar_contratistas(self):
-        """Busca contratistas según el término de búsqueda."""
-        self.termino_busqueda = self.entry_busqueda.get().strip()
-        self.cargar_contratistas()
+    def _on_select(self):
+        sel = self.table.selection()
+        if not sel:
+            return
+        item = self.table.item(sel[0])
+        vals = item['values']
+        if vals:
+            self.selected_id = vals[0]
+            data = self.controller.get_by_id(vals[0])
+            if data:
+                self.entry_nombre.delete(0, 'end')
+                self.entry_nombre.insert(0, data.get('nombre', ''))
+                self.entry_cedula.delete(0, 'end')
+                self.entry_cedula.insert(0, data.get('cedula', '') or '')
+                self.entry_empresa.delete(0, 'end')
+                self.entry_empresa.insert(0, data.get('empresa', '') or '')
+                self.entry_telefono.delete(0, 'end')
+                self.entry_telefono.insert(0, data.get('telefono', '') or '')
+                self.combo_especialidad.set(data.get('especialidad', 'mantenimiento general'))
+                self.combo_unidad.set(data.get('unidad_nombre', '') or "-- Sin asignar --")
+                self.entry_fecha_inicio.delete(0, 'end')
+                self.entry_fecha_inicio.insert(0, data.get('fecha_inicio', '') or '')
+                self.entry_fecha_fin.delete(0, 'end')
+                self.entry_fecha_fin.insert(0, data.get('fecha_fin', '') or '')
+                self.entry_observaciones.delete(0, 'end')
+                self.entry_observaciones.insert(0, data.get('observaciones', '') or '')
+            self.updating = True
     
-    def limpiar_busqueda(self):
-        """Limpia la búsqueda y muestra todos los registros."""
-        self.entry_busqueda.delete(0, 'end')
-        self.termino_busqueda = ""
-        self.cargar_contratistas()
-    
-    def cargar_contratistas(self):
-        """Carga los contratistas desde la base de datos."""
-        for item in self.tabla.get_children():
-            self.tabla.delete(item)
+    def _on_save(self):
+        data = {
+            'nombre': self.entry_nombre.get().strip(),
+            'cedula': self.entry_cedula.get().strip(),
+            'empresa': self.entry_empresa.get().strip(),
+            'telefono': self.entry_telefono.get().strip(),
+            'especialidad': self.combo_especialidad.get(),
+            'unidad_nombre': self.combo_unidad.get(),
+            'fecha_inicio': self.entry_fecha_inicio.get().strip(),
+            'fecha_fin': self.entry_fecha_fin.get().strip(),
+            'observaciones': self.entry_observaciones.get().strip(),
+        }
         
-        if self.termino_busqueda:
-            contratistas = self.db.buscar_general('contratistas', self.termino_busqueda, ['nombre', 'empresa'])
+        if data['unidad_nombre'] == "-- Sin asignar --":
+            data['unidad_nombre'] = ""
+        
+        success, message = self.controller.create(data) if not self.updating else self.controller.update(self.selected_id, data)
+        
+        if success:
+            messagebox.showinfo("Éxito", message)
+            self._on_clear()
+            self._load_data()
         else:
-            contratistas = self.db.obtener_todos('contratistas', 'nombre')
+            messagebox.showwarning("Error", message)
+    
+    def _on_delete(self):
+        if not self.selected_id:
+            messagebox.showwarning("Sin selección", "Seleccione un contratista")
+            return
+        if not messagebox.askyesno("Confirmar", "¿Está seguro de eliminar?"):
+            return
         
-        total = len(contratistas)
-        if self.termino_busqueda:
-            self.lbl_resultados.configure(text=f"📊 {total} resultado(s)")
+        success, message = self.controller.delete(self.selected_id)
+        if success:
+            messagebox.showinfo("Éxito", message)
+            self._on_clear()
+            self._load_data()
         else:
-            self.lbl_resultados.configure(text=f"📊 {total} contratista(s)")
-        
-        hoy = datetime.now().date()
-        
-        for con in contratistas:
-            unidad_info = ""
-            if con['unidad_id']:
-                unidad = self.db.obtener_unidad_info(con['unidad_id'])
-                if unidad:
-                    unidad_info = f"{unidad['torre']}-{unidad['apartamento']}"
-            
-            fecha_inicio = con['fecha_inicio'] or ''
-            fecha_fin = con['fecha_fin'] or ''
-            estado = con['estado_contrato'] or 'activo'
-            
-            dias_restantes = ""
-            if fecha_fin and estado == 'activo':
-                try:
-                    fecha_fin_dt = datetime.strptime(fecha_fin, '%Y-%m-%d').date()
-                    dias = (fecha_fin_dt - hoy).days
-                    if dias < 0:
-                        dias_restantes = f"⚠️-{abs(dias)}"
-                    elif dias == 0:
-                        dias_restantes = "⚠️ 0"
-                    elif dias <= 2:
-                        dias_restantes = f"⚠️ {dias}"
-                    else:
-                        dias_restantes = str(dias)
-                except:
-                    dias_restantes = ""
-            
-            valores = (
-                con['id'],
-                con['nombre'],
-                con['especialidad'] or '',
-                unidad_info or '-',
-                fecha_inicio,
-                fecha_fin,
-                estado,
-                dias_restantes
-            )
-            self.tabla.insert('', 'end', values=valores)
+            messagebox.showerror("Error", message)
     
-    def al_seleccionar(self, event):
-        """Evento al seleccionar una fila."""
-        seleccion = self.tabla.selection()
-        if not seleccion:
-            return
-        
-        item = self.tabla.item(seleccion[0])
-        valores = item['values']
-        
-        if valores:
-            self.registro_seleccionado = valores[0]
-            self.entry_nombre.delete(0, 'end')
-            self.entry_nombre.insert(0, valores[1])
-            
-            self.entry_cedula.delete(0, 'end')
-            if valores[2]:
-                con = self.db.obtener_por_id('contratistas', valores[0])
-                if con:
-                    self.entry_cedula.insert(0, con['cedula'] or '')
-                    self.entry_empresa.delete(0, 'end')
-                    self.entry_empresa.insert(0, con['empresa'] or '')
-                    self.entry_telefono.delete(0, 'end')
-                    self.entry_telefono.insert(0, con['telefono'] or '')
-                    self.combo_especialidad.set(con['especialidad'] or 'mantenimiento general')
-                    
-                    unidad_str = "-- Sin asignar --"
-                    if con['unidad_id']:
-                        unidad = self.db.obtener_unidad_info(con['unidad_id'])
-                        if unidad:
-                            unidad_str = f"{unidad['torre']}-{unidad['apartamento']}"
-                    self.combo_unidad.set(unidad_str)
-            
-            self.entry_fecha_inicio.delete(0, 'end')
-            self.entry_fecha_inicio.insert(0, valores[4])
-            self.entry_fecha_fin.delete(0, 'end')
-            self.entry_fecha_fin.insert(0, valores[5])
-            
-            if valores[6]:
-                self.text_observaciones.delete(0, 'end')
-                con = self.db.obtener_por_id('contratistas', valores[0])
-                if con:
-                    self.text_observaciones.insert(0, con['observaciones'] or '')
-            
-            self.actualizando = True
-    
-    def al_doble_clic(self, event):
-        """Evento al hacer doble clic."""
-        self.al_seleccionar(event)
-    
-    def guardar_contratista(self):
-        """Guarda un nuevo contratista o actualiza uno existente."""
-        nombre = self.entry_nombre.get().strip()
-        cedula = self.entry_cedula.get().strip()
-        empresa = self.entry_empresa.get().strip()
-        telefono = self.entry_telefono.get().strip()
-        especialidad = self.combo_especialidad.get()
-        unidad_str = self.combo_unidad.get()
-        fecha_inicio = self.entry_fecha_inicio.get().strip()
-        fecha_fin = self.entry_fecha_fin.get().strip()
-        observaciones = self.text_observaciones.get().strip()
-        
-        if not nombre:
-            messagebox.showwarning("Campo requerido", "Ingrese el nombre")
-            self.entry_nombre.focus()
-            return
-        
-        unidad_id = None
-        if unidad_str != "-- Sin asignar --":
-            partes = unidad_str.split('-')
-            if len(partes) == 2:
-                unidad_id = self.db.obtener_unidad_id(partes[0], partes[1])
-        
-        estado_contrato = 'activo'
-        if fecha_fin:
-            try:
-                fecha_fin_dt = datetime.strptime(fecha_fin, '%Y-%m-%d').date()
-                if fecha_fin_dt < datetime.now().date():
-                    estado_contrato = 'vencido'
-            except:
-                pass
-        
-        modelo = ModeloContratista(
-            nombre, cedula, empresa, telefono, especialidad,
-            unidad_id, fecha_inicio, fecha_fin, None, observaciones, estado_contrato
-        )
-        valido, mensaje = modelo.validar()
-        
-        if not valido:
-            messagebox.showwarning("Error de validación", mensaje)
-            return
-        
-        datos = modelo.a_diccionario()
-        
-        try:
-            if self.actualizando and self.registro_seleccionado:
-                self.db.actualizar('contratistas', self.registro_seleccionado, datos)
-                messagebox.showinfo("Éxito", "Contratista actualizado correctamente")
-            else:
-                self.db.insertar('contratistas', datos)
-                messagebox.showinfo("Éxito", "Contratista creado correctamente")
-            
-            self.limpiar_formulario()
-            self.cargar_contratistas()
-        except Exception as e:
-            messagebox.showerror("Error", f"No se pudo guardar: {str(e)}")
-    
-    def eliminar_contratista(self):
-        """Elimina el contratista seleccionado."""
-        if not self.registro_seleccionado:
-            messagebox.showwarning("Sin selección", "Seleccione un contratista para eliminar")
-            return
-        
-        confirmacion = messagebox.askyesno(
-            "Confirmar eliminación",
-            "¿Está seguro de eliminar este contratista?"
-        )
-        
-        if not confirmacion:
-            return
-        
-        try:
-            self.db.eliminar('contratistas', self.registro_seleccionado)
-            messagebox.showinfo("Éxito", "Contratista eliminado correctamente")
-            self.limpiar_formulario()
-            self.cargar_contratistas()
-        except Exception as e:
-            messagebox.showerror("Error", f"No se pudo eliminar: {str(e)}")
-    
-    def limpiar_formulario(self):
-        """Limpia el formulario."""
+    def _on_clear(self):
         self.entry_nombre.delete(0, 'end')
         self.entry_cedula.delete(0, 'end')
         self.entry_empresa.delete(0, 'end')
@@ -719,9 +338,59 @@ class VentanaContratistas(ctk.CTkToplevel):
         self.combo_unidad.set("-- Sin asignar --")
         self.entry_fecha_inicio.delete(0, 'end')
         self.entry_fecha_fin.delete(0, 'end')
-        self.text_observaciones.delete(0, 'end')
-        self.registro_seleccionado = None
-        self.actualizando = False
+        self.entry_observaciones.delete(0, 'end')
+        self.selected_id = None
+        self.updating = False
+        for item in self.table.selection():
+            self.table.selection_remove(item)
+    
+    def _on_search(self):
+        self.search_term = self.search_entry.get().strip()
+        self._load_data()
+    
+    def _on_clear_search(self):
+        self.search_entry.delete(0, 'end')
+        self.search_term = ""
+        self._load_data()
+    
+    def _load_data(self):
+        for item in self.table.get_children():
+            self.table.delete(item)
         
-        for item in self.tabla.selection():
-            self.tabla.selection_remove(item)
+        unidades = self.unidad_controller.get_for_combobox()
+        self.combo_unidad.configure(values=["-- Sin asignar --"] + unidades)
+        
+        data = self.controller.search(self.search_term) if self.search_term else self.controller.get_all()
+        
+        if self.search_term:
+            self.search_label.configure(text=f"📊 {len(data)} resultado(s)")
+        else:
+            self.search_label.configure(text=f"📊 {len(data)} contratista(s)")
+        
+        hoy = datetime.now().date()
+        
+        for row in data:
+            unidad = row.get('unidad_nombre', '') or (f"{row.get('torre', '')}-{row.get('apartamento', '')}" if row.get('torre') else '-')
+            estado = row.get('estado_contrato', 'activo')
+            dias = ""
+            
+            if row.get('fecha_fin') and estado == 'activo':
+                try:
+                    fin = datetime.strptime(row['fecha_fin'], '%Y-%m-%d').date()
+                    d = (fin - hoy).days
+                    if d < 0:
+                        dias = f"⚠️-{abs(d)}"
+                    elif d == 0:
+                        dias = "⚠️ 0"
+                    elif d <= 2:
+                        dias = f"⚠️ {d}"
+                    else:
+                        dias = str(d)
+                except:
+                    pass
+            
+            self.table.insert('', 'end', values=(
+                row.get('id', ''), row.get('nombre', ''), row.get('especialidad', ''),
+                unidad, row.get('fecha_inicio', '') or '', row.get('fecha_fin', '') or '',
+                estado, dias
+            ))

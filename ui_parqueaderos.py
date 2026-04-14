@@ -1,488 +1,230 @@
 # -*- coding: utf-8 -*-
 """
-Módulo de gestión de parqueaderos (CRUD) para el Sistema de Gestión Residencial.
-Permite crear, leer, actualizar y eliminar registros de parqueaderos.
+Gestión de Parqueaderos - Refactorizado con Controller.
 """
 
 import customtkinter as ctk
 from tkinter import ttk, messagebox
+from controllers import ParqueaderoController, UnidadController
 from config import COLORES, FUENTES, DIMENSIONES
-from models import ModeloParqueadero
 
 
 class VentanaParqueaderos(ctk.CTkToplevel):
-    """Ventana para gestionar parqueaderos."""
-    
-    def __init__(self, parent, db):
+    def __init__(self, parent):
         super().__init__(parent)
-        self.db = db
+        self.controller = ParqueaderoController()
+        self.unidad_controller = UnidadController()
+        self.entity_name = "parqueadero"
         self.title("🚗 Gestión de Parqueaderos")
         self.geometry(f"{DIMENSIONES['ventana_secundaria']['ancho']}x{DIMENSIONES['ventana_secundaria']['alto']}")
         self.configure(fg_color=COLORES['fondo_principal'])
         self.resizable(True, True)
         
-        self.registro_seleccionado = None
-        self.actualizando = False
-        self.unidades_cache = []
-        self.termino_busqueda = ""
+        self.selected_id = None
+        self.updating = False
+        self.search_term = ""
         
-        self.configurar_ui()
-        self.cargar_unidades()
-        self.cargar_parqueaderos()
-        self.centrar_ventana()
+        self._setup_ui()
+        self._load_data()
+        self._center_window()
+        self.grab_set()
     
-    def centrar_ventana(self):
-        """Centra la ventana en la pantalla."""
+    def _center_window(self):
         self.update_idletasks()
-        ancho_pantalla = self.winfo_screenwidth()
-        alto_pantalla = self.winfo_screenheight()
-        ancho_ventana = self.winfo_width()
-        alto_ventana = self.winfo_height()
-        x = (ancho_pantalla - ancho_ventana) // 2
-        y = (ancho_pantalla - ancho_ventana) // 2
-        self.geometry(f"+{x}+{y}")
+        sw = self.winfo_screenwidth()
+        sh = self.winfo_screenheight()
+        ww = self.winfo_width()
+        wh = self.winfo_height()
+        self.geometry(f"+{(sw-ww)//2}+{(sh-wh)//2}")
     
-    def configurar_ui(self):
-        """Configura la interfaz de usuario."""
-        self.crear_barra_busqueda()
-        self.crear_formulario()
-        self.crear_tabla()
-        self.crear_botones_accion()
+    def _setup_ui(self):
+        self._create_search_bar()
+        self._create_form()
+        self._create_table()
+        self._create_buttons()
     
-    def crear_barra_busqueda(self):
-        """Crea la barra de búsqueda."""
-        busqueda_frame = ctk.CTkFrame(
-            self,
-            fg_color=COLORES['fondo_secundario'],
-            corner_radius=10
-        )
-        busqueda_frame.pack(fill="x", padx=20, pady=(20, 10))
+    def _create_search_bar(self):
+        frame = ctk.CTkFrame(self, fg_color=COLORES['fondo_secundario'], corner_radius=10)
+        frame.pack(fill="x", padx=20, pady=(20, 10))
         
-        container = ctk.CTkFrame(busqueda_frame, fg_color="transparent")
+        container = ctk.CTkFrame(frame, fg_color="transparent")
         container.pack(fill="x", padx=15, pady=12)
         
-        lbl_buscar = ctk.CTkLabel(
-            container,
-            text="🔍",
-            font=('Segoe UI Emoji', 18)
-        )
-        lbl_buscar.pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(container, text="🔍", font=('Segoe UI Emoji', 18)).pack(side="left", padx=(0, 10))
         
-        self.entry_busqueda = ctk.CTkEntry(
-            container,
-            placeholder_text="Buscar por número o placa...",
-            width=350,
-            height=38,
-            corner_radius=8,
-            font=FUENTES['cuerpo']
-        )
-        self.entry_busqueda.pack(side="left", padx=(0, 10))
-        self.entry_busqueda.bind('<Return>', lambda e: self.buscar_parqueaderos())
+        self.search_entry = ctk.CTkEntry(container, placeholder_text="Buscar por número o placa...",
+                                          width=350, height=38, corner_radius=8, font=FUENTES['cuerpo'])
+        self.search_entry.pack(side="left", padx=(0, 10))
+        self.search_entry.bind('<Return>', lambda e: self._on_search())
         
-        btn_buscar = ctk.CTkButton(
-            container,
-            text="Buscar",
-            command=self.buscar_parqueaderos,
-            fg_color=COLORES['acento'],
-            hover_color=COLORES['acento_hover'],
-            width=100,
-            height=38,
-            corner_radius=8,
-            font=FUENTES['boton']
-        )
-        btn_buscar.pack(side="left", padx=5)
+        ctk.CTkButton(container, text="Buscar", command=self._on_search,
+                      fg_color=COLORES['acento'], hover_color=COLORES['acento_hover'],
+                      width=100, height=38, font=FUENTES['boton']).pack(side="left", padx=5)
         
-        btn_limpiar = ctk.CTkButton(
-            container,
-            text="Limpiar",
-            command=self.limpiar_busqueda,
-            fg_color=COLORES['fondo_widget'],
-            hover_color=COLORES['fondo_hover'],
-            width=100,
-            height=38,
-            corner_radius=8,
-            font=FUENTES['boton']
-        )
-        btn_limpiar.pack(side="left", padx=5)
+        ctk.CTkButton(container, text="Limpiar", command=self._on_clear_search,
+                      fg_color=COLORES['fondo_widget'], hover_color=COLORES['fondo_hover'],
+                      width=100, height=38, font=FUENTES['boton']).pack(side="left", padx=5)
         
-        self.lbl_resultados = ctk.CTkLabel(
-            container,
-            text="",
-            font=FUENTES['pequeno'],
-            text_color=COLORES['texto_secundario']
-        )
-        self.lbl_resultados.pack(side="right", padx=10)
+        self.search_label = ctk.CTkLabel(container, text="", font=FUENTES['pequeno'], text_color=COLORES['texto_secundario'])
+        self.search_label.pack(side="right", padx=10)
     
-    def crear_formulario(self):
-        """Crea el formulario de entrada de datos."""
-        form_frame = ctk.CTkFrame(
-            self,
-            fg_color=COLORES['fondo_secundario'],
-            corner_radius=10
-        )
+    def _create_form(self):
+        form_frame = ctk.CTkFrame(self, fg_color=COLORES['fondo_secundario'], corner_radius=10)
         form_frame.pack(fill="x", padx=20, pady=(10, 5))
         
-        titulo_form = ctk.CTkLabel(
-            form_frame,
-            text="📝 Datos del Parqueadero",
-            font=FUENTES['encabezado'],
-            text_color=COLORES['acento']
-        )
-        titulo_form.pack(anchor="w", padx=15, pady=(10, 3))
+        ctk.CTkLabel(form_frame, text="📝 Datos del Parqueadero",
+                     font=FUENTES['encabezado'], text_color=COLORES['acento']).pack(anchor="w", padx=15, pady=(10, 3))
         
-        campos_frame = ctk.CTkFrame(form_frame, fg_color="transparent")
-        campos_frame.pack(fill="x", padx=15, pady=5)
+        campos = ctk.CTkFrame(form_frame, fg_color="transparent")
+        campos.pack(fill="x", padx=15, pady=5)
         
-        self.entry_numero = ctk.CTkEntry(
-            campos_frame,
-            placeholder_text="Número",
-            width=100,
-            height=35,
-            corner_radius=6
-        )
+        self.entry_numero = ctk.CTkEntry(campos, placeholder_text="Número", width=100, height=35, corner_radius=6)
         self.entry_numero.grid(row=0, column=0, padx=3, pady=3)
         
-        self.combo_tipo = ctk.CTkComboBox(
-            campos_frame,
-            values=["cubierto", "descubierto"],
-            width=110,
-            height=35,
-            corner_radius=6
-        )
+        self.combo_tipo = ctk.CTkComboBox(campos, values=["cubierto", "descubierto"],
+                                           width=110, height=35, corner_radius=6)
         self.combo_tipo.grid(row=0, column=1, padx=3, pady=3)
         self.combo_tipo.set("cubierto")
         
-        self.combo_estado = ctk.CTkComboBox(
-            campos_frame,
-            values=["disponible", "ocupado", "reservado", "mantenimiento"],
-            width=110,
-            height=35,
-            corner_radius=6
-        )
+        self.combo_estado = ctk.CTkComboBox(campos, values=["disponible", "ocupado", "reservado", "mantenimiento"],
+                                             width=110, height=35, corner_radius=6)
         self.combo_estado.grid(row=0, column=2, padx=3, pady=3)
         self.combo_estado.set("disponible")
-        self.combo_estado.configure(command=self.al_cambiar_estado)
         
-        self.combo_unidad = ctk.CTkComboBox(
-            campos_frame,
-            values=["-- Sin asignar --"],
-            width=130,
-            height=35,
-            corner_radius=6
-        )
+        self.combo_unidad = ctk.CTkComboBox(campos, values=["-- Sin asignar --"], width=130, height=35, corner_radius=6)
         self.combo_unidad.grid(row=0, column=3, padx=3, pady=3)
         self.combo_unidad.set("-- Sin asignar --")
         
-        vehiculo_frame = ctk.CTkFrame(form_frame, fg_color="transparent", corner_radius=8)
+        vehiculo_frame = ctk.CTkFrame(form_frame, fg_color="transparent")
         vehiculo_frame.pack(fill="x", padx=15, pady=(3, 8))
         
         ctk.CTkLabel(vehiculo_frame, text="🚗 Vehículo:", font=FUENTES['etiqueta']).pack(side="left", padx=(0, 5))
         
-        self.entry_placa = ctk.CTkEntry(
-            vehiculo_frame,
-            placeholder_text="Placa",
-            width=100,
-            height=32,
-            corner_radius=6
-        )
+        self.entry_placa = ctk.CTkEntry(vehiculo_frame, placeholder_text="Placa", width=100, height=32, corner_radius=6)
         self.entry_placa.pack(side="left", padx=3)
         
-        self.entry_marca = ctk.CTkEntry(
-            vehiculo_frame,
-            placeholder_text="Marca",
-            width=100,
-            height=32,
-            corner_radius=6
-        )
+        self.entry_marca = ctk.CTkEntry(vehiculo_frame, placeholder_text="Marca", width=100, height=32, corner_radius=6)
         self.entry_marca.pack(side="left", padx=3)
         
-        self.entry_color = ctk.CTkEntry(
-            vehiculo_frame,
-            placeholder_text="Color",
-            width=90,
-            height=32,
-            corner_radius=6
-        )
+        self.entry_color = ctk.CTkEntry(vehiculo_frame, placeholder_text="Color", width=90, height=32, corner_radius=6)
         self.entry_color.pack(side="left", padx=3)
     
-    def crear_tabla(self):
-        """Crea la tabla para mostrar los parqueaderos."""
-        tabla_frame = ctk.CTkFrame(
-            self,
-            fg_color=COLORES['fondo_secundario'],
-            corner_radius=10
-        )
+    def _create_table(self):
+        tabla_frame = ctk.CTkFrame(self, fg_color=COLORES['fondo_secundario'], corner_radius=10)
         tabla_frame.pack(fill="both", expand=True, padx=20, pady=10)
         
-        titulo_tabla = ctk.CTkLabel(
-            tabla_frame,
-            text="📋 Parqueaderos Registrados",
-            font=FUENTES['encabezado'],
-            text_color=COLORES['acento']
-        )
-        titulo_tabla.pack(anchor="w", padx=15, pady=(15, 5))
+        ctk.CTkLabel(tabla_frame, text="📋 Parqueaderos Registrados",
+                     font=FUENTES['encabezado'], text_color=COLORES['acento']).pack(anchor="w", padx=15, pady=(15, 5))
         
-        separador = ctk.CTkFrame(tabla_frame, height=2, fg_color=COLORES['acento'])
-        separador.pack(fill="x", padx=15, pady=(0, 10))
+        ctk.CTkFrame(tabla_frame, height=2, fg_color=COLORES['acento']).pack(fill="x", padx=15, pady=(0, 10))
         
-        contenedor_tabla = ctk.CTkFrame(tabla_frame, fg_color="transparent")
-        contenedor_tabla.pack(fill="both", expand=True, padx=15, pady=(0, 15))
+        container = ctk.CTkFrame(tabla_frame, fg_color="transparent")
+        container.pack(fill="both", expand=True, padx=15, pady=(0, 15))
         
-        scroll_y = ctk.CTkScrollableFrame(
-            contenedor_tabla,
-            orientation="vertical",
-            fg_color="transparent",
-            height=150
-        )
-        scroll_y.pack(fill="both", expand=True)
+        scroll = ctk.CTkScrollableFrame(container, orientation="vertical", fg_color="transparent", height=150)
+        scroll.pack(fill="both", expand=True)
         
-        estilo = ttk.Style()
-        estilo.theme_use('clam')
-        estilo.configure("Treeview", background=COLORES['tabla_fila'], foreground=COLORES['texto_principal'], fieldbackground=COLORES['tabla_fila'], rowheight=28)
-        estilo.configure("Treeview.Heading", background=COLORES['tabla_encabezado'], foreground=COLORES['texto_principal'], font=FUENTES['encabezado'], rowheight=32)
-        estilo.map("Treeview", background=[('selected', COLORES['tabla_seleccion'])])
+        style = ttk.Style()
+        style.theme_use('clam')
+        style.configure("Treeview", background=COLORES['tabla_fila'], foreground=COLORES['texto_principal'],
+                        fieldbackground=COLORES['tabla_fila'], rowheight=28, font=FUENTES['cuerpo'])
+        style.configure("Treeview.Heading", background=COLORES['tabla_encabezado'], foreground=COLORES['texto_principal'],
+                        font=FUENTES['encabezado'], rowheight=32)
+        style.map("Treeview", background=[('selected', COLORES['tabla_seleccion'])])
         
-        columnas = ('id', 'numero', 'tipo', 'estado', 'unidad', 'placa', 'marca', 'color')
-        self.tabla = ttk.Treeview(scroll_y, columns=columnas, show='headings', height=4)
+        cols = [('id', 'ID', 40), ('numero', 'Número', 80), ('tipo', 'Tipo', 90),
+                ('estado', 'Estado', 100), ('unidad', 'Unidad', 80), ('placa', 'Placa', 90),
+                ('marca', 'Marca', 100), ('color', 'Color', 90)]
         
-        self.tabla.heading('id', text='ID')
-        self.tabla.heading('numero', text='Número')
-        self.tabla.heading('tipo', text='Tipo')
-        self.tabla.heading('estado', text='Estado')
-        self.tabla.heading('unidad', text='Unidad')
-        self.tabla.heading('placa', text='Placa')
-        self.tabla.heading('marca', text='Marca')
-        self.tabla.heading('color', text='Color')
+        self.table = ttk.Treeview(scroll, columns=[c[0] for c in cols], show='headings', height=4)
+        for col_id, col_name, width in cols:
+            self.table.heading(col_id, text=col_name)
+            self.table.column(col_id, width=width, anchor='center' if col_id in ('id', 'numero', 'tipo', 'estado', 'unidad', 'placa') else 'w')
         
-        self.tabla.column('id', width=40, anchor='center')
-        self.tabla.column('numero', width=80, anchor='center')
-        self.tabla.column('tipo', width=90, anchor='center')
-        self.tabla.column('estado', width=100, anchor='center')
-        self.tabla.column('unidad', width=80, anchor='center')
-        self.tabla.column('placa', width=90, anchor='center')
-        self.tabla.column('marca', width=100)
-        self.tabla.column('color', width=90)
-        
-        self.tabla.pack(fill="both", expand=True)
-        self.tabla.bind('<<TreeviewSelect>>', self.al_seleccionar)
-        self.tabla.bind('<Double-1>', self.al_doble_clic)
+        self.table.pack(fill="both", expand=True)
+        self.table.bind('<<TreeviewSelect>>', lambda e: self._on_select())
+        self.table.bind('<Double-1>', lambda e: self._on_select())
     
-    def crear_botones_accion(self):
-        """Crea los botones de acción."""
-        separador = ctk.CTkFrame(self, height=3, fg_color=COLORES['acento'])
-        separador.pack(fill="x", padx=20, pady=(5, 0))
+    def _create_buttons(self):
+        ctk.CTkFrame(self, height=3, fg_color=COLORES['acento']).pack(fill="x", padx=20, pady=(5, 0))
         
-        botones_frame = ctk.CTkFrame(self, fg_color="transparent")
-        botones_frame.pack(fill="x", padx=20, pady=15)
+        btns = ctk.CTkFrame(self, fg_color="transparent")
+        btns.pack(fill="x", padx=20, pady=15)
         
-        btn_nuevo = ctk.CTkButton(
-            botones_frame, text="🆕 Nuevo",
-            command=self.limpiar_formulario,
-            fg_color=COLORES['exito'], hover_color='#00b894',
-            corner_radius=10, width=140, height=45
-        )
-        btn_nuevo.pack(side="left", padx=5)
+        for text, cmd, fg, hover in [
+            ("🆕 Nuevo", self._on_clear, COLORES['exito'], '#00b894'),
+            ("💾 Guardar", self._on_save, COLORES['acento'], COLORES['acento_hover']),
+            ("🗑️ Eliminar", self._on_delete, COLORES['error'], '#ff6b6b'),
+        ]:
+            ctk.CTkButton(btns, text=text, command=cmd, fg_color=fg, hover_color=hover,
+                          corner_radius=10, width=140, height=45, font=FUENTES['boton']).pack(side="left", padx=5)
         
-        btn_guardar = ctk.CTkButton(
-            botones_frame, text="💾 Guardar",
-            command=self.guardar_parqueadero,
-            fg_color=COLORES['acento'], hover_color=COLORES['acento_hover'],
-            corner_radius=10, width=140, height=45
-        )
-        btn_guardar.pack(side="left", padx=5)
-        
-        btn_actualizar = ctk.CTkButton(
-            botones_frame, text="✏️ Actualizar",
-            command=self.guardar_parqueadero,
-            fg_color='#6c5ce7', hover_color='#5b4cc4',
-            corner_radius=10, width=140, height=45
-        )
-        btn_actualizar.pack(side="left", padx=5)
-        
-        btn_eliminar = ctk.CTkButton(
-            botones_frame, text="🗑️ Eliminar",
-            command=self.eliminar_parqueadero,
-            fg_color=COLORES['error'], hover_color='#ff6b6b',
-            corner_radius=10, width=140, height=45
-        )
-        btn_eliminar.pack(side="left", padx=5)
-        
-        btn_cerrar = ctk.CTkButton(
-            botones_frame, text="✖ Cerrar",
-            command=self.destroy,
-            fg_color=COLORES['fondo_widget'], hover_color=COLORES['fondo_hover'],
-            corner_radius=10, width=140, height=45
-        )
-        btn_cerrar.pack(side="right", padx=5)
+        ctk.CTkButton(btns, text="✖ Cerrar", command=self.destroy, fg_color=COLORES['fondo_widget'],
+                      hover_color=COLORES['fondo_hover'], corner_radius=10, width=140, height=45,
+                      font=FUENTES['boton']).pack(side="right", padx=5)
     
-    def buscar_parqueaderos(self):
-        """Busca parqueaderos según el término de búsqueda."""
-        self.termino_busqueda = self.entry_busqueda.get().strip()
-        self.cargar_parqueaderos()
+    def _on_select(self):
+        sel = self.table.selection()
+        if not sel:
+            return
+        item = self.table.item(sel[0])
+        vals = item['values']
+        if vals:
+            self.selected_id = vals[0]
+            data = self.controller.get_by_id(vals[0])
+            if data:
+                self.entry_numero.delete(0, 'end')
+                self.entry_numero.insert(0, data.get('numero', ''))
+                self.combo_tipo.set(data.get('tipo', 'cubierto'))
+                self.combo_estado.set(data.get('estado', 'disponible'))
+                self.combo_unidad.set(data.get('unidad_nombre', '') or "-- Sin asignar --")
+                self.entry_placa.delete(0, 'end')
+                self.entry_placa.insert(0, data.get('placa', '') or '')
+                self.entry_marca.delete(0, 'end')
+                self.entry_marca.insert(0, data.get('marca', '') or '')
+                self.entry_color.delete(0, 'end')
+                self.entry_color.insert(0, data.get('color', '') or '')
+            self.updating = True
     
-    def limpiar_busqueda(self):
-        """Limpia la búsqueda y muestra todos los registros."""
-        self.entry_busqueda.delete(0, 'end')
-        self.termino_busqueda = ""
-        self.cargar_parqueaderos()
-    
-    def cargar_unidades(self):
-        """Carga las unidades en el combobox."""
-        self.unidades_cache = self.db.obtener_unidades_lista()
-        valores = ["-- Sin asignar --"] + self.unidades_cache
-        self.combo_unidad.configure(values=valores)
-    
-    def cargar_parqueaderos(self):
-        """Carga los parqueaderos desde la base de datos."""
-        for item in self.tabla.get_children():
-            self.tabla.delete(item)
+    def _on_save(self):
+        data = {
+            'numero': self.entry_numero.get().strip(),
+            'tipo': self.combo_tipo.get(),
+            'estado': self.combo_estado.get(),
+            'unidad_nombre': self.combo_unidad.get(),
+            'placa': self.entry_placa.get().strip(),
+            'marca': self.entry_marca.get().strip(),
+            'color': self.entry_color.get().strip(),
+        }
         
-        if self.termino_busqueda:
-            parqueaderos = self.db.buscar_general('parqueaderos', self.termino_busqueda, ['numero', 'placa'])
+        if data['unidad_nombre'] == "-- Sin asignar --":
+            data['unidad_nombre'] = ""
+        
+        success, message = self.controller.create(data) if not self.updating else self.controller.update(self.selected_id, data)
+        
+        if success:
+            messagebox.showinfo("Éxito", message)
+            self._on_clear()
+            self._load_data()
         else:
-            parqueaderos = self.db.obtener_todos('parqueaderos', 'numero')
+            messagebox.showwarning("Error", message)
+    
+    def _on_delete(self):
+        if not self.selected_id:
+            messagebox.showwarning("Sin selección", "Seleccione un parqueadero")
+            return
+        if not messagebox.askyesno("Confirmar", "¿Está seguro de eliminar?"):
+            return
         
-        total = len(parqueaderos)
-        if self.termino_busqueda:
-            self.lbl_resultados.configure(text=f"📊 {total} resultado(s) para '{self.termino_busqueda}'")
+        success, message = self.controller.delete(self.selected_id)
+        if success:
+            messagebox.showinfo("Éxito", message)
+            self._on_clear()
+            self._load_data()
         else:
-            self.lbl_resultados.configure(text=f"📊 {total} parqueadero(s) en total")
-        
-        for parq in parqueaderos:
-            unidad_info = ""
-            if parq['unidad_id']:
-                unidad = self.db.obtener_unidad_info(parq['unidad_id'])
-                if unidad:
-                    unidad_info = f"{unidad['torre']}-{unidad['apartamento']}"
-            
-            valores = (
-                parq['id'],
-                parq['numero'],
-                parq['tipo'],
-                parq['estado'],
-                unidad_info,
-                parq['placa'] or '',
-                parq['marca'] or '',
-                parq['color'] or ''
-            )
-            self.tabla.insert('', 'end', values=valores)
+            messagebox.showerror("Error", message)
     
-    def al_cambiar_estado(self, event=None):
-        """Evento al cambiar el estado del parqueadero."""
-        estado = self.combo_estado.get()
-        
-        if estado == 'disponible':
-            self.combo_unidad.set("-- Sin asignar --")
-            self.entry_placa.delete(0, 'end')
-            self.entry_marca.delete(0, 'end')
-            self.entry_color.delete(0, 'end')
-    
-    def al_seleccionar(self, event):
-        """Evento al seleccionar una fila."""
-        seleccion = self.tabla.selection()
-        if not seleccion:
-            return
-        
-        item = self.tabla.item(seleccion[0])
-        valores = item['values']
-        
-        if valores:
-            self.registro_seleccionado = valores[0]
-            self.entry_numero.delete(0, 'end')
-            self.entry_numero.insert(0, valores[1])
-            self.combo_tipo.set(valores[2])
-            self.combo_estado.set(valores[3])
-            
-            if valores[4]:
-                self.combo_unidad.set(valores[4])
-            else:
-                self.combo_unidad.set("-- Sin asignar --")
-            
-            self.entry_placa.delete(0, 'end')
-            self.entry_placa.insert(0, valores[5])
-            self.entry_marca.delete(0, 'end')
-            self.entry_marca.insert(0, valores[6])
-            self.entry_color.delete(0, 'end')
-            self.entry_color.insert(0, valores[7])
-            
-            self.actualizando = True
-    
-    def al_doble_clic(self, event):
-        """Evento al hacer doble clic."""
-        self.al_seleccionar(event)
-    
-    def guardar_parqueadero(self):
-        """Guarda un nuevo parqueadero o actualiza uno existente."""
-        numero = self.entry_numero.get().strip()
-        tipo = self.combo_tipo.get()
-        estado = self.combo_estado.get()
-        unidad_str = self.combo_unidad.get()
-        placa = self.entry_placa.get().strip()
-        marca = self.entry_marca.get().strip()
-        color = self.entry_color.get().strip()
-        
-        if not numero:
-            messagebox.showwarning("Campo requerido", "Ingrese el número del parqueadero")
-            self.entry_numero.focus()
-            return
-        
-        unidad_id = None
-        if unidad_str != "-- Sin asignar --":
-            partes = unidad_str.split('-')
-            if len(partes) == 2:
-                unidad_id = self.db.obtener_unidad_id(partes[0], partes[1])
-        
-        if estado != 'disponible':
-            if not unidad_id:
-                messagebox.showwarning("Campo requerido", "Seleccione una unidad para asignar")
-                return
-        
-        modelo = ModeloParqueadero(numero, tipo, estado, unidad_id, placa, marca, color)
-        valido, mensaje = modelo.validar()
-        
-        if not valido:
-            messagebox.showwarning("Error de validación", mensaje)
-            return
-        
-        datos = modelo.a_diccionario()
-        
-        try:
-            if self.actualizando and self.registro_seleccionado:
-                self.db.actualizar('parqueaderos', self.registro_seleccionado, datos)
-                messagebox.showinfo("Éxito", "Parqueadero actualizado correctamente")
-            else:
-                self.db.insertar('parqueaderos', datos)
-                messagebox.showinfo("Éxito", "Parqueadero creado correctamente")
-            
-            self.limpiar_formulario()
-            self.cargar_parqueaderos()
-        except Exception as e:
-            messagebox.showerror("Error", f"No se pudo guardar: {str(e)}")
-    
-    def eliminar_parqueadero(self):
-        """Elimina el parqueadero seleccionado."""
-        if not self.registro_seleccionado:
-            messagebox.showwarning("Sin selección", "Seleccione un parqueadero para eliminar")
-            return
-        
-        confirmacion = messagebox.askyesno(
-            "Confirmar eliminación",
-            "¿Está seguro de eliminar este parqueadero?"
-        )
-        
-        if not confirmacion:
-            return
-        
-        try:
-            self.db.eliminar('parqueaderos', self.registro_seleccionado)
-            messagebox.showinfo("Éxito", "Parqueadero eliminado correctamente")
-            self.limpiar_formulario()
-            self.cargar_parqueaderos()
-        except Exception as e:
-            messagebox.showerror("Error", f"No se pudo eliminar: {str(e)}")
-    
-    def limpiar_formulario(self):
-        """Limpia el formulario."""
+    def _on_clear(self):
         self.entry_numero.delete(0, 'end')
         self.combo_tipo.set("cubierto")
         self.combo_estado.set("disponible")
@@ -490,8 +232,37 @@ class VentanaParqueaderos(ctk.CTkToplevel):
         self.entry_placa.delete(0, 'end')
         self.entry_marca.delete(0, 'end')
         self.entry_color.delete(0, 'end')
-        self.registro_seleccionado = None
-        self.actualizando = False
+        self.selected_id = None
+        self.updating = False
+        for item in self.table.selection():
+            self.table.selection_remove(item)
+    
+    def _on_search(self):
+        self.search_term = self.search_entry.get().strip()
+        self._load_data()
+    
+    def _on_clear_search(self):
+        self.search_entry.delete(0, 'end')
+        self.search_term = ""
+        self._load_data()
+    
+    def _load_data(self):
+        for item in self.table.get_children():
+            self.table.delete(item)
         
-        for item in self.tabla.selection():
-            self.tabla.selection_remove(item)
+        unidades = self.unidad_controller.get_for_combobox()
+        self.combo_unidad.configure(values=["-- Sin asignar --"] + unidades)
+        
+        data = self.controller.search(self.search_term) if self.search_term else self.controller.get_all()
+        
+        if self.search_term:
+            self.search_label.configure(text=f"📊 {len(data)} resultado(s)")
+        else:
+            self.search_label.configure(text=f"📊 {len(data)} parqueadero(s)")
+        
+        for row in data:
+            self.table.insert('', 'end', values=(
+                row.get('id', ''), row.get('numero', ''), row.get('tipo', ''),
+                row.get('estado', ''), row.get('unidad_nombre', ''),
+                row.get('placa', ''), row.get('marca', ''), row.get('color', '')
+            ))
