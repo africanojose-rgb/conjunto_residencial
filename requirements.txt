@@ -1,0 +1,4 @@
+# Sistema de Gestión para Conjunto Residencial
+# Dependencias Python
+
+customtkinter>=5.2.0
