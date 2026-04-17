@@ -1,0 +1,73 @@
+╔═══════════════════════════════════════════════════════════════╗
+║                                                               ║
+║              SOLUCIÓN AL ERROR: tkinter no encontrado         ║
+║                                                               ║
+╚═══════════════════════════════════════════════════════════════╝
+
+PROBLEMA:
+  ModuleNotFoundError: No module named 'tkinter'
+
+CAUSA:
+  Tkinter no está instalado en tu sistema
+
+SOLUCIÓN:
+  Ejecuta el siguiente comando en tu terminal:
+
+  ─────────────────────────────────────────────────────────────
+
+  sudo apt-get update && sudo apt-get install -y python3-tk
+
+  ─────────────────────────────────────────────────────────────
+
+PASOS:
+
+  1. Abre una terminal
+  2. Copia y pega el comando de arriba
+  3. Ingresa tu contraseña cuando te la pida
+  4. Espera a que termine la instalación
+  5. Vuelve a ejecutar el sistema
+
+DESPUÉS DE INSTALAR TKINTER:
+
+  Ejecuta el sistema así:
+
+  cd ~/proyectos/phyton/residencial
+  source .venv/bin/activate
+  python main.py
+
+  O simplemente:
+
+  ./run.sh
+
+OTRA OPCIÓN (si no tienes sudo):
+
+  Pide a tu administrador de sistema que instale:
+  
+  python3-tk
+
+EN SISTEMAS OPERATIVOS:
+
+  • Ubuntu/Debian: sudo apt-get install python3-tk
+  • Fedora: sudo dnf install python3-tkinter
+  • Arch Linux: sudo pacman -S tk
+  • MacOS: brew install python-tk@3.x
+  • Windows: Ya viene incluido en Python desde python.org
+
+OTRO ERROR COMÚN - tkinter en el venv:
+
+  Si después de instalar python3-tk sigue fallando, prueba:
+
+  pip install customtkinter
+
+───────────────────────────────────────────────────────────────
+
+¿NECESITAS AYUDA?
+
+  Si el comando no funciona, prueba verificar si Python está
+  correctamente instalado:
+
+  python3 --version
+  which python3
+  apt list --installed | grep python3-tk
+
+───────────────────────────────────────────────────────────────
